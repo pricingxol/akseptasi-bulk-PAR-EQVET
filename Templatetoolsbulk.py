@@ -12,25 +12,25 @@ st.set_page_config(
 )
 
 st.title("📊 Bulk Profitability Checker – PAR & EQVET")
-st.caption("Tool untuk mengecek profitability portofolio (bukan pricing)")
+st.caption("Profitability checking tool (bukan pricing)")
 
 # =========================
-# ASSUMPTIONS (USER INPUT)
+# USER ASSUMPTIONS
 # =========================
 st.sidebar.header("Asumsi Profitability")
 
 loss_ratio = st.sidebar.number_input(
-    "% Asumsi Loss Ratio",
+    "Asumsi Loss Ratio",
     min_value=0.0, max_value=1.0, value=0.45, step=0.01
 )
 
 premi_xol = st.sidebar.number_input(
-    "% Premi XOL",
+    "Asumsi Premi XOL",
     min_value=0.0, max_value=1.0, value=0.12, step=0.01
 )
 
 expense_ratio = st.sidebar.number_input(
-    "% Expense",
+    "Asumsi Expense",
     min_value=0.0, max_value=1.0, value=0.20, step=0.01
 )
 
@@ -44,7 +44,7 @@ KOMISI_MAIPARK = 0.30
 # FILE UPLOAD
 # =========================
 uploaded_file = st.file_uploader(
-    "📁 Upload Excel (wajib memiliki sheet: PAR dan EQVET)",
+    "📁 Upload Excel (sheet: PAR & EQVET)",
     type=["xlsx"]
 )
 
@@ -55,14 +55,16 @@ process_btn = st.button("🚀 Proses Profitability")
 # =========================
 def run_profitability(df, coverage):
 
+    df = df.copy()
     df.columns = [c.strip() for c in df.columns]
 
     # =========================
-    # BASIC CALC
+    # CURRENCY & EXPOSURE
     # =========================
     df["TSI_IDR"] = df["TSI Full Value original currency"] * df["Kurs"]
     df["Limit_IDR"] = df["Limit of Liability original currency"] * df["Kurs"]
     df["TopRisk_IDR"] = df["Top Risk original currency"] * df["Kurs"]
+
     df["ExposureBasis"] = df[["Limit_IDR", "TopRisk_IDR"]].max(axis=1)
 
     # =========================
@@ -71,7 +73,7 @@ def run_profitability(df, coverage):
     df["S_Askrindo"] = df["% Askrindo Share"] * df["ExposureBasis"]
 
     # =========================
-    # RISK POOL
+    # POOL (BPPDAN / MAIPARK)
     # =========================
     if coverage == "PAR":
         df["Pool_amt"] = np.minimum(
@@ -105,16 +107,20 @@ def run_profitability(df, coverage):
     # PREMIUM
     # =========================
     df["Prem100"] = df["Rate"] * df["% LOL Premi"] * df["TSI_IDR"]
+
     df["Prem_Askrindo"] = df["Prem100"] * df["% Askrindo Share"]
     df["Prem_POOL"] = df["Prem100"] * df["%POOL"]
     df["Prem_Fac"] = df["Prem100"] * df["% Fakultatif Share"]
     df["Prem_OR"] = df["Prem100"] * df["%OR"]
 
     # =========================
-    # COST & COMMISSION
+    # COMMISSION & ACQUISITION
     # =========================
     df["Acq_amt"] = df["% Akuisisi"] * df["Prem_Askrindo"]
     df["Komisi_POOL"] = komisi_pool * df["Prem_POOL"]
+    df["Komisi_Fakultatif"] = (
+        df["% Komisi Fakultatif"].fillna(0) * df["Prem_Fac"]
+    )
 
     # =========================
     # EXPECTED LOSS
@@ -131,7 +137,7 @@ def run_profitability(df, coverage):
     df["Expense"] = expense_ratio * df["Prem_Askrindo"]
 
     # =========================
-    # FINAL RESULT
+    # FINAL RESULT (MATCH PAR)
     # =========================
     df["Result"] = (
         df["Prem_Askrindo"]
@@ -139,6 +145,7 @@ def run_profitability(df, coverage):
         - df["Prem_Fac"]
         - df["Acq_amt"]
         + df["Komisi_POOL"]
+        + df["Komisi_Fakultatif"]
         - df["EL_Askrindo"]
         + df["EL_POOL"]
         + df["EL_Fac"]
@@ -148,20 +155,18 @@ def run_profitability(df, coverage):
 
     return df
 
-
 # =========================
 # RUN PROCESS
 # =========================
 if process_btn:
 
     if uploaded_file is None:
-        st.error("❗ Upload file Excel terlebih dahulu.")
+        st.error("Upload file Excel terlebih dahulu.")
         st.stop()
 
     xls = pd.ExcelFile(uploaded_file)
-
     if not {"PAR", "EQVET"}.issubset(set(xls.sheet_names)):
-        st.error("❗ Excel wajib memiliki sheet PAR dan EQVET.")
+        st.error("Excel wajib memiliki sheet PAR dan EQVET.")
         st.stop()
 
     df_par = pd.read_excel(xls, sheet_name="PAR")
@@ -179,9 +184,6 @@ if process_btn:
     par_prem, par_res, par_pct = summarize(res_par)
     eq_prem, eq_res, eq_pct = summarize(res_eqv)
 
-    # =========================
-    # SUMMARY TABLE
-    # =========================
     summary_df = pd.DataFrame({
         "Coverage": ["PAR", "EQVET"],
         "Jumlah Premi Ourshare": [par_prem, eq_prem],
@@ -199,9 +201,6 @@ if process_btn:
         use_container_width=True
     )
 
-    # =========================
-    # DETAIL TABLES
-    # =========================
     st.subheader("📋 Detail PAR")
     st.dataframe(res_par, use_container_width=True)
 
@@ -217,7 +216,7 @@ if process_btn:
         res_eqv.to_excel(writer, index=False, sheet_name="EQVET")
 
     st.download_button(
-        label="📥 Download Excel Output",
+        "📥 Download Excel Output",
         data=output.getvalue(),
         file_name="Profitability_Output_PAR_EQVET.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
